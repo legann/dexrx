@@ -13,6 +13,28 @@ import * as fs from 'fs';
 const WORKER_PATH = path.resolve(process.cwd(), 'tests/workers/node-worker-script.js');
 const PACKAGED_WORKER_PATH = path.resolve(process.cwd(), 'lib/dexrx/dist/worker.js');
 
+type CryptoWithOptionalRandomUUID = {
+  randomUUID?: () => string;
+};
+
+const originalCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+
+function setGlobalCrypto(value: CryptoWithOptionalRandomUUID | undefined): void {
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    writable: true,
+    value,
+  });
+}
+
+function restoreGlobalCrypto(): void {
+  if (originalCryptoDescriptor) {
+    Object.defineProperty(globalThis, 'crypto', originalCryptoDescriptor);
+  } else {
+    Reflect.deleteProperty(globalThis, 'crypto');
+  }
+}
+
 // ─────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────
@@ -30,6 +52,102 @@ function createCtx(maxWorkers = 2): NodeWorkerContext {
     workerTimeout: 5000,
   });
 }
+
+describe('NodeWorkerContext — task ID generation and correlation', () => {
+  jest.setTimeout(15000);
+
+  const contexts: NodeWorkerContext[] = [];
+
+  function createTrackedCtx(workerTimeout = 5000): NodeWorkerContext {
+    const ctx = new NodeWorkerContext({
+      maxWorkers: 1,
+      workerPath: WORKER_PATH,
+      disableAutoCleanup: true,
+      workerTimeout,
+    });
+    contexts.push(ctx);
+    return ctx;
+  }
+
+  afterEach(async () => {
+    for (const ctx of contexts.splice(0)) {
+      ctx.terminate();
+    }
+    restoreGlobalCrypto();
+    jest.restoreAllMocks();
+    await new Promise(resolve => setTimeout(resolve, 100));
+  });
+
+  it('uses crypto.randomUUID consistently for postMessage, pending lookup, and response correlation', async () => {
+    const taskId = 'secure-worker-task-id';
+    const randomUUID = jest.fn(() => taskId);
+    setGlobalCrypto({ randomUUID });
+    const ctx = createTrackedCtx();
+    const workers = priv<Array<{ postMessage(message: unknown): void }>>(ctx, 'workers');
+    const postMessage = jest.spyOn(workers[0], 'postMessage');
+    const pendingTasks = priv<Map<string, unknown>>(ctx, 'pendingTasks');
+    const pendingTasksByWorker = priv<Map<number, Set<string>>>(ctx, 'pendingTasksByWorker');
+
+    const result = ctx.execute('heavyCompute', { complexity: 100 }, []);
+
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: taskId, type: 'compute' })
+    );
+    expect(pendingTasks.has(taskId)).toBe(true);
+    expect(pendingTasksByWorker.get(0)?.has(taskId)).toBe(true);
+
+    await expect(result).resolves.toBeDefined();
+    expect(pendingTasks.has(taskId)).toBe(false);
+    expect(pendingTasksByWorker.get(0)?.has(taskId)).toBe(false);
+    expect(randomUUID).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back without throwing when globalThis.crypto is unavailable', async () => {
+    setGlobalCrypto(undefined);
+    const ctx = createTrackedCtx();
+    const workers = priv<Array<{ postMessage(message: unknown): void }>>(ctx, 'workers');
+    const postMessage = jest.spyOn(workers[0], 'postMessage');
+
+    await expect(ctx.execute('heavyCompute', { complexity: 100 }, [])).resolves.toBeDefined();
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: expect.any(String), type: 'compute' })
+    );
+  });
+
+  it('falls back without throwing when crypto.randomUUID is unavailable', async () => {
+    setGlobalCrypto({});
+    const ctx = createTrackedCtx();
+    const workers = priv<Array<{ postMessage(message: unknown): void }>>(ctx, 'workers');
+    const postMessage = jest.spyOn(workers[0], 'postMessage');
+
+    await expect(ctx.execute('heavyCompute', { complexity: 100 }, [])).resolves.toBeDefined();
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: expect.any(String), type: 'compute' })
+    );
+  });
+
+  it('uses the same generated ID for timeout lookup and cleanup', async () => {
+    const taskId = 'timed-out-worker-task-id';
+    setGlobalCrypto({ randomUUID: () => taskId });
+    const ctx = createTrackedCtx(20);
+    const workers = priv<Array<{ postMessage(message: unknown): void }>>(ctx, 'workers');
+    const postMessage = jest.spyOn(workers[0], 'postMessage');
+    const pendingTasks = priv<Map<string, unknown>>(ctx, 'pendingTasks');
+    const pendingTasksByWorker = priv<Map<number, Set<string>>>(ctx, 'pendingTasksByWorker');
+
+    const result = ctx.execute('heavyCompute', { complexity: 50_000_000 }, []);
+
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: taskId, type: 'compute' })
+    );
+    expect(pendingTasks.has(taskId)).toBe(true);
+    expect(pendingTasksByWorker.get(0)?.has(taskId)).toBe(true);
+
+    await expect(result).rejects.toThrow('Task execution timed out after 20ms');
+    expect(pendingTasks.has(taskId)).toBe(false);
+    expect([...pendingTasksByWorker.values()].some(tasks => tasks.has(taskId))).toBe(false);
+  });
+});
 
 // ─────────────────────────────────────────────────────────────
 // 1.2 — Least-loaded worker selection

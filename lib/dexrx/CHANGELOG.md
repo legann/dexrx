@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.1] - 2026-09-07
+
+### Changed
+
+- Engine instance IDs and Node worker task IDs now prefer `globalThis.crypto.randomUUID()` while retaining their existing `Math.random()` fallbacks for runtimes where the secure API is unavailable.
+
+---
+
 ## [2.4.0] - 2026-08-29
 
 ### Summary
@@ -171,4 +179,3 @@ Plugins must not return a `Promise` from `compute()` in the typed contract. The 
 - Comprehensive README with API documentation
 - Examples and usage patterns
 - Architecture documentation
-

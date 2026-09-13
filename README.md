@@ -35,7 +35,7 @@ DexRx provides a declarative way to build and orchestrate reactive computation g
 
 ## Requirements
 
-- **Node.js**: >= 20.0.0 (Worker Threads require Node.js 12+; Node.js 20+ is recommended and tested)
+- **Node.js**: >= 22.0.0
 - **RxJS**: >= 7.8.0 (peer dependency)
 
 ### Tested Compatibility Matrix
@@ -44,8 +44,6 @@ DexRx is continuously tested against the following versions:
 
 | Node.js | RxJS      | Status |
 |---------|-----------|--------|
-| 20.x    | 7.8.0     | ✅     |
-| 20.x    | ^7.8.0    | ✅     |
 | 22.x    | 7.8.0     | ✅     |
 | 22.x    | ^7.8.0    | ✅     |
 

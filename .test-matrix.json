@@ -1,9 +1,10 @@
 {
   "description": "Test matrix configuration for DexRx - single source of truth for local and CI testing",
   "node": {
-    "versions": [20, 22],
-    "current": 20,
-    "comment": "Node.js versions to test against. Minimum Node.js 20 due to dependencies (react-router-dom@7+ requires >=20.0.0)"
+    "versions": [22],
+    "current": 22,
+    "minimum": 22,
+    "comment": "Node.js versions to test against. Node.js 22 is the minimum supported runtime."
   },
   "rxjs": {
     "versions": ["7.8.0", "^7.8.0"],

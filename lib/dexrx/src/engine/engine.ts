@@ -66,6 +66,11 @@ function toObservable(result: unknown): Observable<unknown> {
 
 // Generate unique identifier for engine instance
 function generateUuid(): string {
+  const secureId = globalThis.crypto?.randomUUID?.();
+  if (secureId !== undefined) {
+    return secureId;
+  }
+
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
     const r = (Math.random() * 16) | 0,
       v = c === 'x' ? r : (r & 0x3) | 0x8;

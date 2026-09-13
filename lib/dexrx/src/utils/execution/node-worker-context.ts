@@ -11,6 +11,11 @@ import type { ILogger } from '../../types/logger';
  * @returns String with unique identifier
  */
 function generateId(): string {
+  const secureId = globalThis.crypto?.randomUUID?.();
+  if (secureId !== undefined) {
+    return secureId;
+  }
+
   return (
     Date.now().toString(36) +
     Math.random().toString(36).substring(2, 15) +
