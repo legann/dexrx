@@ -32,6 +32,7 @@
 - `withPersistence(provider)` - Persistence provider
 - `withEventContextProvider(provider)` – Event context provider
 - `withNotifications(provider)` – Notification provider
+- `withResultObserver(observer)` – Node result observer: `onResult(nodeId, value, origin, observedAt)` on each `compute` and `error` emission
 
 ---
 

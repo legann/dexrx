@@ -3,6 +3,7 @@ import type { ILoggerProvider } from '../providers/interfaces/logger';
 import type { IEventSourceProvider } from '../providers/interfaces/event-source';
 import type { IPersistenceProvider } from '../providers/interfaces/persistence';
 import type { INotificationProvider } from '../providers/interfaces/notifications';
+import type { NodeResultObserver } from '../providers/interfaces/result-observer';
 import type { ParallelExecutionOptions } from '../types/execution-context';
 import type { DataNodesExecutionMode, EngineExecutionMode } from '../types/engine-options';
 import type { INodePlugin } from '../types/node-plugin';
@@ -43,6 +44,8 @@ export interface ProviderRegistry {
   readonly eventSource?: IEventSourceProvider;
   readonly persistence?: IPersistenceProvider;
   readonly notifications?: INotificationProvider;
+  /** Node result observer, see `withResultObserver` */
+  readonly resultObserver?: NodeResultObserver;
 }
 
 // Provider interfaces are now defined in providers/interfaces/

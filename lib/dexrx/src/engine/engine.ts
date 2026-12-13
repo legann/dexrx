@@ -17,6 +17,7 @@ import {
   throttleTime,
   skipWhile,
   skip,
+  map,
 } from 'rxjs/operators';
 
 // Import engine flags from types
@@ -52,6 +53,25 @@ import { EngineMemoryStats } from '../types/engine-stats';
 import { IEnvironmentAdapter, createEnvironmentAdapter } from '../utils/environment';
 import { NodeConfig, isObject } from '../types/utils';
 import { getErrorMessage } from '../utils/node-error';
+import type {
+  NodeResultObserver,
+  NodeResultOrigin,
+} from '../providers/interfaces/result-observer';
+
+/**
+ * A node result on the compute pipeline, tagged with its origin. `catchError` branches emit
+ * the `error` tag, so the shared `next` handler delivers both kinds through emitNodeResult.
+ */
+interface NodeEmission {
+  readonly value: unknown;
+  readonly origin: Exclude<NodeResultOrigin, 'restore'>;
+}
+
+const ERROR_EMISSION: NodeEmission = { value: null, origin: 'error' };
+
+function toComputeEmission(value: unknown): NodeEmission {
+  return { value, origin: 'compute' };
+}
 
 /** Normalize plugin result to Observable (Observable | Promise | value). Promise only from execution context adapter. */
 function toObservable(result: unknown): Observable<unknown> {
@@ -177,6 +197,8 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
   private externalSubscriptionsCount = 0;
   private readonly environmentAdapter: IEnvironmentAdapter;
   private exitHandlerUnsubscribe: (() => void) | null = null;
+  /** Runtime wiring: survives importState option replacement, stays out of the snapshot. */
+  private readonly resultObserver?: NodeResultObserver;
 
   constructor(
     private readonly registry: NodeRegistry,
@@ -184,6 +206,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
   ) {
     // Initialize instance identifier
     this.engineId = options.engineId ?? generateUuid();
+    this.resultObserver = options.resultObserver;
 
     // Initialize data nodes execution mode
     this.dataNodesExecutionMode =
@@ -367,6 +390,48 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
     visited.delete(startId);
     safe.add(startId);
     return false;
+  }
+
+  /**
+   * Single delivery point of a node result into the node's subject. Every result write goes
+   * through here. `compute` and `error` results also reach the result observer; `restore`
+   * and the internal INIT/SKIP flags do not.
+   *
+   * The observer runs before `subject.next`: `observedAt` is the emission moment, and an
+   * upstream result is observed before the downstream results it triggers synchronously.
+   * An observer exception is logged and never reaches the computation.
+   */
+  private emitNodeResult(nodeId: string, value: unknown, origin: NodeResultOrigin): void {
+    const subject = this.subjects.get(nodeId);
+    if (!subject) {
+      return;
+    }
+
+    if (
+      origin !== 'restore' &&
+      this.resultObserver &&
+      value !== INIT_NODE_EXEC &&
+      value !== SKIP_NODE_EXEC
+    ) {
+      try {
+        this.resultObserver.onResult(nodeId, value, origin, Date.now());
+      } catch (error) {
+        this.logger.logEvent('engine', 'result-observer-error', {
+          nodeId,
+          origin,
+          errorMessage: getErrorMessage(error),
+        });
+      }
+    }
+
+    subject.next(value);
+  }
+
+  /** Engine options for the state snapshot: the result observer is runtime wiring, not state. */
+  private snapshotOptions(): Record<string, unknown> {
+    const options: IEngineOptions = { ...this.options };
+    delete options.resultObserver;
+    return options as Record<string, unknown>;
   }
 
   private handleComputeError(nodeId: string, error: unknown): null {
@@ -621,7 +686,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
 
             const sub = obs.subscribe({
               next: value => {
-                subject.next(value);
+                this.emitNodeResult(sanitizedDef.id, value, 'compute');
                 this.logger.logEvent('engine', 'compute-success', {
                   nodeId: sanitizedDef.id,
                   type: sanitizedDef.type,
@@ -630,7 +695,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
               },
               error: error => {
                 this.handleComputeError(sanitizedDef.id, error);
-                subject.next(null);
+                this.emitNodeResult(sanitizedDef.id, null, 'error');
                 this.activeObservableNodes.delete(sanitizedDef.id);
                 this.checkAndEmitPendingSkipComputationHooks();
               },
@@ -650,7 +715,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
             } catch (handleError) {
               this.logger.error('Error in handleComputeError', handleError);
             }
-            subject.next(null);
+            this.emitNodeResult(sanitizedDef.id, null, 'error');
           }
           return;
         }
@@ -682,7 +747,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
           );
         }
 
-        // Computation pipeline: emits computed values (unknown)
+        // Computation pipeline: emits computed values tagged with their origin
         const pipeline = inputPipeline.pipe(
           mergeMap(values => {
             try {
@@ -697,13 +762,14 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
               this.activeObservableNodes.add(sanitizedDef.id);
 
               return obs.pipe(
+                map(toComputeEmission),
                 catchError(error => {
                   this.logger.logEvent('engine', 'observable-error', {
                     nodeId: sanitizedDef.id,
                     error: error instanceof Error ? error.message : String(error),
                   });
                   this.handleComputeError(sanitizedDef.id, error);
-                  return from([null]);
+                  return from([ERROR_EMISSION]);
                 }),
                 finalize(() => {
                   this.activeObservableNodes.delete(sanitizedDef.id);
@@ -712,27 +778,27 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
               );
             } catch (error) {
               this.handleComputeError(sanitizedDef.id, error);
-              return from([null]);
+              return from([ERROR_EMISSION]);
             }
           })
         );
 
         // Subscribe and store subscription
         const sub = pipeline.subscribe({
-          next: result => {
+          next: ({ value, origin }) => {
             this.logger.logEvent('engine', 'node-value-update', {
               nodeId: sanitizedDef.id,
-              hasValue: result !== null && result !== undefined,
-              valueType: typeof result,
-              isPromise: result instanceof Promise,
+              hasValue: value !== null && value !== undefined,
+              valueType: typeof value,
+              isPromise: value instanceof Promise,
             });
-            subject.next(result);
+            this.emitNodeResult(sanitizedDef.id, value, origin);
           },
           error: error => {
             // Guard the terminal subscription: an error on the outer stream would otherwise
             // go unhandled and permanently stop this node.
             this.handleComputeError(sanitizedDef.id, error);
-            subject.next(null);
+            this.emitNodeResult(sanitizedDef.id, null, 'error');
           },
         });
 
@@ -880,10 +946,10 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
             this.activeObservableNodes.add(id);
 
             const sub = obs.subscribe({
-              next: value => oldSubject.next(value),
+              next: value => this.emitNodeResult(id, value, 'compute'),
               error: error => {
                 this.handleComputeError(id, error);
-                oldSubject.next(null);
+                this.emitNodeResult(id, null, 'error');
                 this.activeObservableNodes.delete(id);
                 this.checkAndEmitPendingSkipComputationHooks();
               },
@@ -899,7 +965,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
             } catch (handleError) {
               this.logger.error('Error in handleComputeError', handleError);
             }
-            oldSubject.next(null);
+            this.emitNodeResult(id, null, 'error');
           }
           return;
         }
@@ -928,7 +994,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
           );
         }
 
-        // Computation pipeline: emits computed values (unknown)
+        // Computation pipeline: emits computed values tagged with their origin
         const pipeline = inputPipeline.pipe(
           mergeMap(values => {
             try {
@@ -938,9 +1004,10 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
               this.activeObservableNodes.add(id);
 
               return obs.pipe(
+                map(toComputeEmission),
                 catchError(error => {
                   this.handleComputeError(id, error);
-                  return from([null]);
+                  return from([ERROR_EMISSION]);
                 }),
                 finalize(() => {
                   this.activeObservableNodes.delete(id);
@@ -949,25 +1016,25 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
               );
             } catch (error) {
               this.handleComputeError(id, error);
-              return from([null]);
+              return from([ERROR_EMISSION]);
             }
           })
         );
 
         // Subscribe and store subscription
         const sub = pipeline.subscribe({
-          next: result => {
+          next: ({ value, origin }) => {
             this.logger.logEvent('engine', 'node-value-update', {
               nodeId: id,
-              hasValue: result !== null && result !== undefined,
-              valueType: typeof result,
-              isPromise: result instanceof Promise,
+              hasValue: value !== null && value !== undefined,
+              valueType: typeof value,
+              isPromise: value instanceof Promise,
             });
-            oldSubject.next(result);
+            this.emitNodeResult(id, value, origin);
           },
           error: error => {
             this.handleComputeError(id, error);
-            oldSubject.next(null);
+            this.emitNodeResult(id, null, 'error');
           },
         });
 
@@ -2187,10 +2254,10 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
         this.activeObservableNodes.add(nodeId);
 
         const sub = obs.subscribe({
-          next: value => subject.next(value),
+          next: value => this.emitNodeResult(nodeId, value, 'compute'),
           error: error => {
             this.handleComputeError(nodeId, error);
-            subject.next(null);
+            this.emitNodeResult(nodeId, null, 'error');
             this.activeObservableNodes.delete(nodeId);
             this.checkAndEmitPendingSkipComputationHooks();
           },
@@ -2206,7 +2273,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
         } catch (handleError) {
           this.logger.error('Error in handleComputeError', handleError);
         }
-        subject.next(null);
+        this.emitNodeResult(nodeId, null, 'error');
       }
       return;
     }
@@ -2235,7 +2302,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
       );
     }
 
-    // Computation pipeline: emits computed values (unknown)
+    // Computation pipeline: emits computed values tagged with their origin
     const pipeline = inputPipeline.pipe(
       mergeMap(values => {
         try {
@@ -2245,9 +2312,10 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
           this.activeObservableNodes.add(nodeId);
 
           return obs.pipe(
+            map(toComputeEmission),
             catchError(error => {
               this.handleComputeError(nodeId, error);
-              return from([null]);
+              return from([ERROR_EMISSION]);
             }),
             finalize(() => {
               this.activeObservableNodes.delete(nodeId);
@@ -2256,18 +2324,18 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
           );
         } catch (error) {
           this.handleComputeError(nodeId, error);
-          return from([null]);
+          return from([ERROR_EMISSION]);
         }
       })
     );
 
     const sub = pipeline.subscribe({
-      next: result => {
-        subject.next(result);
+      next: ({ value, origin }) => {
+        this.emitNodeResult(nodeId, value, origin);
       },
       error: error => {
         this.handleComputeError(nodeId, error);
-        subject.next(null);
+        this.emitNodeResult(nodeId, null, 'error');
       },
     });
 
@@ -2529,7 +2597,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
       createdAt: this.startTime,
       exportedAt: Date.now(),
       state: EngineState.INITIALIZED, // Always export as INITIALIZED for correct import
-      options: { ...this.options },
+      options: this.snapshotOptions(),
       stats,
       nodes,
       controlSlots: controlSlotsSnapshot,
@@ -2553,7 +2621,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
         createdAt: this.startTime,
         exportedAt: Date.now(),
         state: EngineState.INITIALIZED, // Always export as INITIALIZED
-        options: { ...this.options },
+        options: this.snapshotOptions(),
         stats: {
           ...stats,
           // Remove fields that may contain circular references
@@ -2708,7 +2776,7 @@ export class ReactiveGraphEngine implements IReactiveGraphEngine {
               isINIT_NODE_EXEC: restoredValue === INIT_NODE_EXEC,
               isSKIP_NODE_EXEC: restoredValue === SKIP_NODE_EXEC,
             });
-            subject.next(restoredValue);
+            this.emitNodeResult(nodeId, restoredValue, 'restore');
           } else {
             this.logger.logEvent('engine', 'state-restore-warning', {
               nodeId,

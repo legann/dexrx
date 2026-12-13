@@ -1,6 +1,6 @@
 {
   "name": "dexrx",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "private": true,
   "main": "./lib/dexrx/dist/index.js",
   "types": "./lib/dexrx/dist/index.d.ts",
@@ -71,7 +71,7 @@
     "typescript": "^6.0.0",
     "typedoc": "^0.28.0",
     "webpack": "^5.99.5",
-    "esbuild": "^0.19.0"
+    "esbuild": "0.25.12"
   },
   "engines": {
     "node": ">=22.0.0"

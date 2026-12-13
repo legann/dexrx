@@ -97,6 +97,7 @@ The Build API uses functional composition with operators to create graphs declar
 - `withPersistence(provider)` – State persistence provider
 - `withEventContextProvider(provider)` – Event context provider
 - `withNotifications(provider)` – Notification provider
+- `withResultObserver(observer)` – Observer of node `compute` and `error` results at the moment of emission
 
 ## Modes
 

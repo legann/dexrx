@@ -20,3 +20,4 @@ export { withLoggerProvider } from './with-logger';
 export { withEventContextProvider } from './event-source';
 export { withPersistence } from './persistence';
 export { withNotifications } from './notifications';
+export { withResultObserver } from './with-result-observer';

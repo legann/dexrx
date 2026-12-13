@@ -379,6 +379,7 @@ export class ExecutableGraph<T = unknown> {
       maxDepth: this.graph.context.maxDepth,
       silentErrors: this.graph.context.silentErrors,
       sanitizeInput: this.graph.context.sanitizeInput,
+      resultObserver: this.graph.providers.resultObserver,
       cacheOptions: engineCacheProvider
         ? {
             enabled: true,

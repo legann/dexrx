@@ -3,6 +3,7 @@ import { ExecutionContext, ParallelExecutionOptions } from './execution-context'
 import { ILogger } from './logger';
 import { IInputGuardService } from './input-guard';
 import { IEnvironmentAdapter } from '../utils/environment';
+import type { NodeResultObserver } from '../providers/interfaces/result-observer';
 
 /**
  * Data nodes execution mode - controls how data nodes execute
@@ -168,4 +169,10 @@ export interface IEngineOptions {
    * SYNC_EXEC_MODE - all data nodes execute regardless of trigger
    */
   dataNodesExecutionMode?: DataNodesExecutionMode;
+
+  /**
+   * Node result observer: called on every `compute` and `error` result emission.
+   * Runtime wiring: `exportState()` leaves it out of the snapshot options.
+   */
+  resultObserver?: NodeResultObserver;
 }

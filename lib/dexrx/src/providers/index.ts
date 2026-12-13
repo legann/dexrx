@@ -14,6 +14,7 @@ export type {
   INotificationProvider,
   EventMetadata,
 } from './interfaces';
+export type { NodeResultObserver, NodeResultOrigin } from './interfaces';
 
 // Memory implementations
 export { MemoryCacheProvider } from './memory';

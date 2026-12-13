@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-12
+
+### Summary
+
+Node result observer. A graph registers an observer with `withResultObserver`; the engine calls it on every compute result and error a node emits. Graphs without an observer behave identically.
+
+### Added
+
+- `withResultObserver(observer)` operator, `resultObserver` engine option, `NodeResultObserver` and `NodeResultOrigin` types. The observer survives `updateGraph()`.
+
+### Changed
+
+- An observer exception is logged and does not affect the computation.
+- `exportState()` omits the observer; `importState()` keeps the engine's observer.
+
+---
+
 ## [2.4.1] - 2026-09-07
 
 ### Changed

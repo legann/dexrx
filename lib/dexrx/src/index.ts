@@ -15,6 +15,7 @@ export { withLoggerProvider } from './operators';
 export { withEventContextProvider } from './operators';
 export { withPersistence } from './operators';
 export { withNotifications } from './operators';
+export { withResultObserver } from './operators';
 // ============================================
 // Types - Core Types
 // ============================================
@@ -70,6 +71,7 @@ export type {
 // Providers (Interfaces + Memory implementations)
 // ============================================
 export type { ICacheProvider, CacheStats, ILoggerProvider } from './providers';
+export type { NodeResultObserver, NodeResultOrigin } from './providers';
 export { MemoryCacheProvider } from './providers';
 export { ConsoleLoggerProvider } from './providers';
 export { MemoryStateProvider } from './providers';
